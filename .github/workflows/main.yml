@@ -1,0 +1,66 @@
+name: Build & Release Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Generate Gradle wrapper
+        run: |
+          if [ ! -f gradlew ]; then gradle wrapper --gradle-version 9.3.1; fi
+          chmod +x ./gradlew
+
+      - name: Create debug keystore
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -keystore debug.keystore \
+              -storepass android -keypass android -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build APK
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Rename APK
+        id: apk
+        run: |
+          VERSION="${GITHUB_REF_NAME:-dev}"
+          case "$VERSION" in v*) ;; *) VERSION="v1.0.0-dev" ;; esac
+          mkdir -p dist
+          SRC=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          cp "$SRC" "dist/RAYvel-${VERSION}.apk"
+          echo "apk_path=dist/RAYvel-${VERSION}.apk" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RAYvel-APK
+          path: ${{ steps.apk.outputs.apk_path }}
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: ${{ steps.apk.outputs.apk_path }}
